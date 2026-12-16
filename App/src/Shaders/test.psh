@@ -1,0 +1,60 @@
+struct PSInput
+{
+    float4 Pos : SV_POSITION;
+    float3 ViewPos : POSITION0;
+    int ReversedWinding : FLAG0;
+};
+
+float4 main(in PSInput PSIn) : SV_Target
+{
+    // 1. View vector (from surface towards camera at 0,0,0)
+    float3 V = normalize(-PSIn.ViewPos);
+
+    // 2. Face normal in View Space
+    // In HLSL screen-space (+Y down), cross(dY, dX) points towards the viewer
+    float3 dX = ddx(PSIn.ViewPos);
+    float3 dY = ddy(PSIn.ViewPos);
+    float3 N = normalize(cross(dY, dX));
+
+    // Ensure normal points towards the camera
+    if ((dot(N, V) < 0.0 && !PSIn.ReversedWinding) || PSIn.ReversedWinding)
+        N = -N;
+
+    // 3. Base color
+    float3 albedo = float3(0.098, 0.451, 0.42);
+
+    // 4. Viewport Studio Lights (defined relative to screen axes and V)
+    // Key light: Upper-right, shining from the viewer's side
+    float3 L1 = normalize(float3(0.35, 0.6, 0.0) + 0.65 * V);
+    float3 lightColor1 = float3(1.0, 0.98, 0.95) * 0.75;
+
+    // Fill light: Lower-left, soft fill
+    float3 L2 = normalize(float3(-0.45, -0.25, 0.0) + 0.4 * V);
+    float3 lightColor2 = float3(0.85, 0.92, 1.0) * 0.25;
+
+    // Hemispheric Ambient (N.y is screen-up in View Space)
+    // Top of screen is brighter sky, bottom of screen is dimmer bed bounce
+    float hemiFactor = saturate(N.y * 0.5 + 0.5);
+    float3 skyColor = float3(0.32, 0.35, 0.38);
+    float3 groundColor = float3(0.10, 0.10, 0.12);
+    float3 ambient = lerp(groundColor, skyColor, hemiFactor);
+
+    // 5. Diffuse (Wrapped Lambertian)
+    float NdotL1 = saturate(dot(N, L1));
+    float NdotL2 = saturate(dot(N, L2));
+    float wrapL1 = pow(saturate((dot(N, L1) + 0.25) / 1.25), 1.2);
+    float3 diffuse = albedo * (lightColor1 * wrapL1 + lightColor2 * NdotL2 + ambient);
+
+    // 6. Specular (Matte PLA plastic highlight)
+    float3 H1 = normalize(L1 + V);
+    float NdotH1 = saturate(dot(N, H1));
+    float specMask = (NdotL1 > 0.0) ? 1.0 : 0.0;
+    float3 specular = lightColor1 * pow(NdotH1, 24.0) * 0.22 * specMask;
+
+    // 7. Silhouette Rim (Glancing edges highlight)
+    float NdotV = saturate(dot(N, V));
+    float rim = pow(1.0 - NdotV, 3.5) * hemiFactor;
+    float3 rimHighlight = float3(1.0, 1.0, 1.0) * rim * 0.18;
+
+    return float4(diffuse + specular + rimHighlight, 1.0);
+}
